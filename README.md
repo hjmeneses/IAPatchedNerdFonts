@@ -106,7 +106,51 @@ To patch another Nerd Fonts family, add a `[[font]]` to [`icons.toml`](icons.tom
 
 ## Installing
 
-Download the zip of your font from [Releases](../../releases), extract it, select the `.ttf` files, and choose **Install** (or **Install for all users**).
+The install scripts download the fonts from [Releases](../../releases) and let you pick the patched fonts, AI Symbols or both. With no options they open a menu.
+
+**Windows** (PowerShell 5.1 or 7; installs for your user, no admin needed):
+
+```powershell
+irm https://raw.githubusercontent.com/hjmeneses/IAPatchedNerdFonts/main/install.ps1 | iex
+```
+
+**Linux and macOS** (needs `curl` and `unzip`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/hjmeneses/IAPatchedNerdFonts/main/install.sh | bash
+```
+
+To skip the menu, pass options. On Windows, run the script as a scriptblock to pass them (or download `install.ps1` and run it):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/hjmeneses/IAPatchedNerdFonts/main/install.ps1))) -Install CaskaydiaCove,AISymbols -Variant Mono
+```
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/hjmeneses/IAPatchedNerdFonts/main/install.sh | bash -s -- -i CaskaydiaCove,AISymbols -v mono
+```
+
+| `install.ps1` | `install.sh` | What it does |
+|---------------|--------------|--------------|
+| `-Install <names>` | `-i <names>` | Install fonts, e.g. `Hack,FiraCode,AISymbols` (case-insensitive) |
+| `-Uninstall <names>` | `-u <names>` | Uninstall fonts |
+| `-Update` | `-U` | Update every installed font to the latest release, keeping its variant |
+| `-List` | `-l` | List the fonts in the release |
+| `-ListInstalled` | `-L` | List installed fonts |
+| `-Variant All\|NF\|Mono\|Propo` | `-v all\|nf\|mono\|propo` | Which variant of the patched fonts (see the table below) to install (default: all). AI Symbols always installs both of its families |
+| `-Version v3.4` | `-t v3.4` | Use this release instead of the latest |
+| `-AllUsers` | `-g` | Install for all users (elevated PowerShell / `sudo`) |
+| `-Proxy <url>` | `HTTPS_PROXY` | Proxy, if the system one is not picked up |
+
+| System | Fonts go to |
+|--------|-------------|
+| Windows | `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (all users: `C:\Windows\Fonts`), registered in `HKCU` (`HKLM`) |
+| Linux | `~/.local/share/fonts` (all users: `/usr/local/share/fonts`), then `fc-cache` |
+| macOS | `~/Library/Fonts` (all users: `/Library/Fonts`) |
+
+The scripts keep a small manifest of the files they installed (`%LOCALAPPDATA%\NerdFontsAI`, or `.nerd-fonts-ai` in the fonts folder), so uninstalling and updating only touch those files. Set `GITHUB_TOKEN` if you hit the GitHub API rate limit.
+
+To install by hand instead, download the zip of your font from [Releases](../../releases), extract it, select the `.ttf` files, and choose **Install** (or **Install for all users**).
 
 The fonts install as a separate family with ` AI` after the Nerd Fonts name (`CaskaydiaCove Nerd Font Mono AI`, `FiraCode Nerd Font AI`, `MesloLGS Nerd Font Propo AI`…), so they can live side by side with the upstream Nerd Font.
 
@@ -264,6 +308,7 @@ brand_ref = "https://raw.githubusercontent.com/jupyter/design/<commit>/logos/...
 |----------|------|--------------|
 | [`build.yml`](.github/workflows/build.yml) | Every push and pull request | Validates `icons.toml` and that the README is up to date, builds every patched family and AI Symbols, runs `verify.py`, `verify_symbols.py`, `verify_brand.py` and OpenType Sanitizer, and attaches the fonts to the run (`NerdFonts-AI` and `AISymbols`) |
 | [`upstream.yml`](.github/workflows/upstream.yml) | Mondays, or by hand | If Nerd Fonts or devicons has a new version, updates `icons.toml`, builds, and opens a pull request. If the build fails, the pull request is a draft |
+| [`installer.yml`](.github/workflows/installer.yml) | Changes to the install scripts, and every published release | Runs `install.sh` on Linux and macOS (with macOS's bash 3.2) and `install.ps1` on Windows PowerShell 5.1 and PowerShell 7 against the latest release: installs, checks the files, updates and uninstalls |
 | [`release.yml`](.github/workflows/release.yml) | Pushing a `v*` tag | Builds and creates a draft release with one zip per patched family plus AI Symbols |
 
 ## Building the fonts yourself
