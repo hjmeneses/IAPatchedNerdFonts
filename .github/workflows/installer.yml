@@ -1,0 +1,178 @@
+# Prueba install.sh (Linux y macOS, con el bash 3.2 de macOS) e install.ps1 (Windows
+# PowerShell 5.1 y PowerShell 7) contra la última release publicada: instala Hack en Mono y
+# AI Symbols, comprueba los archivos, actualiza, reemplaza copias instaladas a mano (y en
+# Windows, una bloqueada), desinstala y comprueba que no quedó nada.
+# También corre al publicar una release, para probar sus assets recién subidos.
+name: Installer
+
+on:
+  push:
+    branches: [main]
+    paths: [install.sh, install.ps1, .github/workflows/installer.yml]
+  pull_request:
+    paths: [install.sh, install.ps1, .github/workflows/installer.yml]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Evita el límite de 60 llamadas por hora de la API sin autenticar.
+  GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: shellcheck install.sh
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $issues = Invoke-ScriptAnalyzer -Path install.ps1 -Severity Error, Warning `
+            -ExcludeRule PSAvoidUsingWriteHost, PSUseShouldProcessForStateChangingFunctions, PSUseSingularNouns, PSReviewUnusedParameter
+          # PSReviewUnusedParameter: los parametros se usan dentro del scope hijo `& { }`, que el analizador no sigue.
+          $issues | Format-Table -AutoSize
+          if ($issues) { exit 1 }
+
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install, update, uninstall
+        run: |
+          set -x
+          if [ "$(uname -s)" = Darwin ]; then FONTS="$HOME/Library/Fonts"; else FONTS="$HOME/.local/share/fonts"; fi
+          # /bin/bash es 3.2 en macOS; así se prueba la compatibilidad.
+          sh_() { /bin/bash ./install.sh "$@"; }
+          /bin/bash --version | head -n 1
+
+          sh_ -l
+          sh_ -i hack,symbols -v mono
+          sh_ -L
+          ls "$FONTS"
+          test -f "$FONTS/HackNerdFontMono-Regular-AI.ttf"
+          test -f "$FONTS/AISymbols-Regular.ttf"
+          test -f "$FONTS/AISymbolsMono-Regular.ttf"
+          test ! -e "$FONTS/HackNerdFont-Regular-AI.ttf"
+          if command -v fc-list >/dev/null; then fc-list | grep 'Hack Nerd Font Mono AI' >/dev/null; fi
+
+          sh_ -U | grep 'up to date' >/dev/null
+          # Simula una versión vieja para probar la actualización.
+          sed -i.bak 's/^tag=.*/tag=v0.0/' "$FONTS/.nerd-fonts-ai/AISymbols" && rm "$FONTS/.nerd-fonts-ai/AISymbols.bak"
+          sh_ -U
+          ! grep -q 'tag=v0.0' "$FONTS/.nerd-fonts-ai/AISymbols"
+
+          # Copias instaladas a mano (en una subcarpeta y con otro nombre) se reemplazan;
+          # la Nerd Font original (sin -AI) y otra variante no se tocan.
+          mkdir -p "$FONTS/manual"
+          cp "$FONTS/HackNerdFontMono-Regular-AI.ttf" "$FONTS/manual/HackNerdFontMono-Bold-AI-v3.ttf"
+          cp "$FONTS/HackNerdFontMono-Regular-AI.ttf" "$FONTS/HackNerdFontMono-Italic-AI-old.ttf"
+          cp "$FONTS/HackNerdFontMono-Regular-AI.ttf" "$FONTS/HackNerdFontMono-Regular.ttf"
+          cp "$FONTS/HackNerdFontMono-Regular-AI.ttf" "$FONTS/HackNerdFont-Regular-AI.ttf"
+          sh_ -i hack -v mono | grep 'Replacing copies of Hack' >/dev/null
+          test ! -e "$FONTS/manual/HackNerdFontMono-Bold-AI-v3.ttf"
+          test ! -e "$FONTS/HackNerdFontMono-Italic-AI-old.ttf"
+          test -f "$FONTS/HackNerdFontMono-Regular.ttf"
+          test -f "$FONTS/HackNerdFont-Regular-AI.ttf"
+          test -f "$FONTS/HackNerdFontMono-Regular-AI.ttf"
+          rm -r "$FONTS/manual" "$FONTS/HackNerdFontMono-Regular.ttf" "$FONTS/HackNerdFont-Regular-AI.ttf"
+
+          # Por la ruta de la instrucción del README (script por stdin)
+          bash -s -- -u Hack,AISymbols < install.sh
+          test -z "$(ls "$FONTS" | grep -- '-AI.ttf\|AISymbols' || true)"
+          test ! -e "$FONTS/.nerd-fonts-ai"
+
+          # Errores esperados
+          ! sh_ -i NoSuchFont
+          ! sh_ -v nope
+          ! sh_ < /dev/null
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install, update, uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSVersionTable.PSVersion.ToString()
+          $fonts = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'
+          $reg = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Fonts'
+          $manifests = Join-Path $env:LOCALAPPDATA 'NerdFontsAI'
+
+          .\install.ps1 -List
+          .\install.ps1 -Install hack,symbols -Variant Mono
+          .\install.ps1 -ListInstalled
+          Get-ChildItem $fonts | Format-Table Name, Length
+
+          # En Windows el archivo lleva la version: HackNerdFontMono-Regular-AI-v3.4.ttf
+          $tag = (Get-Content (Join-Path $manifests 'Hack.json') -Raw | ConvertFrom-Json).tag
+          foreach ($f in "HackNerdFontMono-Regular-AI-$tag.ttf", "AISymbols-Regular-$tag.ttf", "AISymbolsMono-Regular-$tag.ttf") {
+            if (-not (Test-Path (Join-Path $fonts $f))) { throw "Missing $f" }
+          }
+          if (Get-ChildItem $fonts -Filter 'HackNerdFont-*') { throw 'Variant filter failed' }
+          $value = (Get-ItemProperty $reg)."HackNerdFontMono-Regular-AI-$tag (TrueType)"
+          if ($value -ne (Join-Path $fonts "HackNerdFontMono-Regular-AI-$tag.ttf")) { throw "Bad registry value: $value" }
+          Add-Type -AssemblyName System.Drawing
+          $families = (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name
+          if ($families -notcontains 'AI Symbols') { Write-Warning "GDI+ does not list AI Symbols yet: $($families -match 'AI' -join ', ')" }
+
+          # Version vieja simulada -> -Update la reinstala
+          $p = Join-Path $manifests 'AISymbols.json'
+          $m = Get-Content $p -Raw | ConvertFrom-Json; $m.tag = 'v0.0'; $m | ConvertTo-Json | Set-Content $p
+          .\install.ps1 -Update
+          if ((Get-Content $p -Raw | ConvertFrom-Json).tag -eq 'v0.0') { throw 'Update did not run' }
+
+          # Copias instaladas a mano (registradas con otro nombre, como lo hace Windows) se
+          # reemplazan; si estan bloqueadas, se borran en la siguiente corrida. La Nerd Font
+          # original (sin -AI) no se toca.
+          $src = Join-Path $fonts "HackNerdFontMono-Regular-AI-$tag.ttf"
+          Copy-Item $src (Join-Path $fonts 'HackNerdFontMono-Bold-AI-manual.ttf')
+          Copy-Item $src (Join-Path $fonts 'HackNerdFontMono-Italic-AI-locked.ttf')
+          Copy-Item $src (Join-Path $fonts 'HackNerdFontMono-Regular.ttf')
+          New-ItemProperty $reg -Name 'Hack NFM AI Bold (TrueType)' -Value (Join-Path $fonts 'HackNerdFontMono-Bold-AI-manual.ttf') -Force | Out-Null
+          $lock = [IO.File]::Open((Join-Path $fonts 'HackNerdFontMono-Italic-AI-locked.ttf'), 'Open', 'Read', 'None')
+          $out = .\install.ps1 -Install hack -Variant Mono *>&1 | Out-String
+          $lock.Dispose()
+          $out
+          if ($out -notmatch 'Replacing copies of Hack') { throw 'Stray copies not reported' }
+          if (Test-Path (Join-Path $fonts 'HackNerdFontMono-Bold-AI-manual.ttf')) { throw 'Stray copy left behind' }
+          if ((Get-ItemProperty $reg).'Hack NFM AI Bold (TrueType)') { throw 'Stray registry value left behind' }
+          if (-not (Test-Path (Join-Path $fonts 'HackNerdFontMono-Regular.ttf'))) { throw 'Upstream Nerd Font was removed' }
+          if (-not (Test-Path $src)) { throw 'Reinstalling the same version removed the font' }
+          if ((Get-Content (Join-Path $manifests 'pending.txt')) -notcontains 'HackNerdFontMono-Italic-AI-locked.ttf') { throw 'Locked file not queued' }
+          .\install.ps1 -ListInstalled
+          if (Test-Path (Join-Path $fonts 'HackNerdFontMono-Italic-AI-locked.ttf')) { throw 'Queued file not deleted' }
+          if (Test-Path (Join-Path $manifests 'pending.txt')) { throw 'pending.txt left behind' }
+          Remove-Item (Join-Path $fonts 'HackNerdFontMono-Regular.ttf')
+
+          # Como en el README: el script como scriptblock, con parametros
+          & ([scriptblock]::Create((Get-Content install.ps1 -Raw))) -Uninstall 'Hack,AISymbols'
+          if (Get-ChildItem $fonts -Filter '*AI*.ttf' -ErrorAction SilentlyContinue | Where-Object Name -match '-AI(-.+)?\.ttf$|^AISymbols') { throw 'Fonts left behind' }
+          if (Get-ChildItem $manifests -ErrorAction SilentlyContinue) { throw 'Manifests left behind' }
+          if ((Get-ItemProperty $reg -ErrorAction SilentlyContinue).PSObject.Properties.Name -match '-AI(-.+)? \(TrueType\)$|^AISymbols') { throw 'Registry left behind' }
+
+          # Errores esperados
+          $failed = $false
+          try { .\install.ps1 -Install NoSuchFont } catch { $failed = $true }
+          if (-not $failed) { throw 'Unknown font did not fail' }
+          $failed = $false
+          try { .\install.ps1 -List -Update } catch { $failed = $true }
+          if (-not $failed) { throw 'Two actions did not fail' }

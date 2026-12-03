@@ -1,0 +1,2 @@
+# install.sh debe tener LF aunque se clone en Windows (si no, bash falla con $'\r').
+*.sh text eol=lf
