@@ -173,6 +173,38 @@ manifest() { printf '%s/%s' "$MANIFEST_DIR" "$1"; }
 manifest_get() { sed -n "s/^$2=//p" "$(manifest "$1")" | head -n 1; }
 manifest_files() { grep -v '=' "$(manifest "$1")" || true; }
 installed_names() { if [ -d "$MANIFEST_DIR" ]; then ls "$MANIFEST_DIR"; fi; }
+owned_files() { local n; for n in $(installed_names); do manifest_files "$n"; done; }
+write_manifest() { # $1 = nombre, $2 = tag, $3 = variante, $4 = archivos (uno por línea)
+	{ printf 'tag=%s\nvariant=%s\n' "$2" "$3"; printf '%s' "$4"; } | $SUDO tee "$(manifest "$1")" >/dev/null
+}
+
+# Copias de los mismos estilos que no son de este script (instaladas a mano, quizá en una
+# subcarpeta): mismo prefijo (familia y variante, p. ej. HackNerdFontMono-) y la marca -AI;
+# AI Symbols no la lleva. Así no se toca la Nerd Font original (HackNerdFontMono-Bold.ttf).
+# $1 = .ttf nuevos (uno por línea). Imprime rutas completas.
+find_strays() {
+	local stems owned f base stem
+	[ -d "$FONT_DIR" ] || return 0
+	stems=$(printf '%s' "$1" | sed -n 's/-.*//p' | sort -u)
+	owned=$(owned_files)
+	find "$FONT_DIR" -path "$MANIFEST_DIR" -prune -o -type f \( -name '*.ttf' -o -name '*.otf' \) -print |
+		while IFS= read -r f; do
+			base=${f##*/}
+			if [ "${f%/*}" = "$FONT_DIR" ]; then
+				case "
+$owned
+" in *"
+$base
+"*) continue ;; esac
+			fi
+			for stem in $stems; do
+				case $base in "$stem"-*) ;; *) continue ;; esac
+				case $stem in "$SYMBOLS"*) ;; *) case $base in *-AI*) ;; *) continue ;; esac ;; esac
+				printf '%s\n' "$f"
+				break
+			done
+		done
+}
 
 # --- Instalar / desinstalar ----------------------------------------------------------
 
@@ -194,7 +226,7 @@ remove_files() {
 }
 
 install_one() { # $1 = nombre de la release, $2 = variante
-	local name=$1 variant=$2 url zip dir f list=""
+	local name=$1 variant=$2 url zip dir f list="" strays
 	# AI Symbols es pequeño: siempre se instalan sus dos familias.
 	if [ "$name" = "$SYMBOLS" ]; then variant=all; fi
 	url=$(url_of "$name")
@@ -213,15 +245,25 @@ install_one() { # $1 = nombre de la release, $2 = variante
 	[ -n "$list" ] || die "$name has no fonts for variant '$variant'"
 
 	if [ -f "$(manifest "$name")" ]; then remove_files "$name"; fi
+	strays=$(find_strays "$list")
+	if [ -n "$strays" ]; then
+		info "Replacing copies of $name installed without this script:"
+		printf '%s\n' "$strays" | while IFS= read -r f; do
+			info "  $f"
+			$SUDO rm -f "$f"
+		done
+	fi
 	$SUDO mkdir -p "$FONT_DIR" "$MANIFEST_DIR"
+	# El manifiesto va antes de copiar: si algo falla a la mitad, -u y -U encuentran lo
+	# copiado, y el tag 'incomplete' hace que -U lo reinstale.
+	write_manifest "$name" incomplete "$variant" "$list"
 	printf '%s' "$list" | while IFS= read -r f; do
 		if [ -n "$f" ]; then
 			$SUDO cp "$dir/$f" "$FONT_DIR/$f"
 			$SUDO chmod 644 "$FONT_DIR/$f"
 		fi
 	done
-	{ printf 'tag=%s\nvariant=%s\n' "$RELEASE_TAG" "$variant"; printf '%s' "$list"; } |
-		$SUDO tee "$(manifest "$name")" >/dev/null
+	write_manifest "$name" "$RELEASE_TAG" "$variant" "$list"
 	rm -rf "$dir" "$zip"
 	info "Installed $name $RELEASE_TAG ($(printf '%s' "$list" | grep -c .) fonts) in $FONT_DIR"
 }

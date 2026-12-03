@@ -11,6 +11,8 @@ Two ways to get them:
 - **[Patched fonts](#patched-fonts)** (`CaskaydiaCove Nerd Font AI`, `JetBrainsMono Nerd Font AI`, `FiraCode Nerd Font AI`, `MesloLGS Nerd Font AI`, `Hack Nerd Font AI`…): the icons are added to the font, monochrome like every Nerd Fonts icon.
 - **[AI Symbols](#ai-symbols-color-icons-as-a-fallback-font)**: a small icon-only fallback font that works with **any** font, patched or not. Brand logos come in color.
 
+Both install with one command on Windows, Linux and macOS: see [Installing](#installing).
+
 ![Every icon in the patched font (monochrome) and in AI Symbols (color), plus the color variants next to the official Nerd Fonts icons](preview.png)
 
 ## Included glyphs
@@ -120,7 +122,7 @@ irm https://raw.githubusercontent.com/hjmeneses/IAPatchedNerdFonts/main/install.
 curl -fsSL https://raw.githubusercontent.com/hjmeneses/IAPatchedNerdFonts/main/install.sh | bash
 ```
 
-To skip the menu, pass options. On Windows, run the script as a scriptblock to pass them (or download `install.ps1` and run it):
+To skip the menu, pass options. On Windows, run the script as a scriptblock to pass them, or download `install.ps1` and run it (if PowerShell refuses because of the execution policy, run `Unblock-File .\install.ps1` first, or `powershell -ExecutionPolicy Bypass -File .\install.ps1 …`):
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/hjmeneses/IAPatchedNerdFonts/main/install.ps1))) -Install CaskaydiaCove,AISymbols -Variant Mono
@@ -141,6 +143,8 @@ curl -fsSL https://raw.githubusercontent.com/hjmeneses/IAPatchedNerdFonts/main/i
 | `-Version v3.4` | `-t v3.4` | Use this release instead of the latest |
 | `-AllUsers` | `-g` | Install for all users (elevated PowerShell / `sudo`) |
 | `-Proxy <url>` | `HTTPS_PROXY` | Proxy, if the system one is not picked up |
+| `-Quiet` | `-q` | Print only errors and warnings |
+| `Get-Help .\install.ps1 -Full` | `-h` | Show the help |
 
 | System | Fonts go to |
 |--------|-------------|
@@ -148,9 +152,13 @@ curl -fsSL https://raw.githubusercontent.com/hjmeneses/IAPatchedNerdFonts/main/i
 | Linux | `~/.local/share/fonts` (all users: `/usr/local/share/fonts`), then `fc-cache` |
 | macOS | `~/Library/Fonts` (all users: `/Library/Fonts`) |
 
-The scripts keep a small manifest of the files they installed (`%LOCALAPPDATA%\NerdFontsAI`, or `.nerd-fonts-ai` in the fonts folder), so uninstalling and updating only touch those files. Set `GITHUB_TOKEN` if you hit the GitHub API rate limit.
+The scripts keep a small manifest of the files they installed (`%LOCALAPPDATA%\NerdFontsAI`, or `.nerd-fonts-ai` in the fonts folder), so uninstalling and updating only touch those files. Set `GITHUB_TOKEN` if you hit the GitHub API rate limit, and `NFAI_REPO=<owner>/<repo>` to install from the releases of a fork.
 
-To install by hand instead, download the zip of your font from [Releases](../../releases), extract it, select the `.ttf` files, and choose **Install** (or **Install for all users**).
+**If you already installed the fonts by hand**, just run the script: when it installs a family, it replaces the copies of the same family and variant that it did not install, so you do not end up with two fonts with the same name. It recognizes them by the file name: the same prefix as the files in the zip (`CaskaydiaCoveNerdFontMono-…`) and `-AI` in the name (for AI Symbols, any `AISymbols-…` or `AISymbolsMono-…` file). The upstream Nerd Font (`CaskaydiaCoveNerdFontMono-Bold.ttf`, without `-AI`) and other variants you did not ask for are not touched. On Linux it also looks in subfolders of the fonts folder.
+
+On Windows, the installed files carry the release in their name (`CaskaydiaCoveNerdFont-Bold-AI-v3.4.ttf`). Windows keeps every registered font open until you sign out, so an update cannot overwrite the old file. Instead it installs the new one next to it and unregisters the old one, which apps stop seeing after you restart them. If the old file is still locked, it is deleted the next time you run the script after signing out.
+
+To install by hand instead, download the zip of your font from [Releases](../../releases), extract it, select the `.ttf` files, and choose **Install** (or **Install for all users**). To update a hand install, uninstall the old files first (Settings → Personalization → Fonts), or Windows ends up with two copies of each font.
 
 The fonts install as a separate family with ` AI` after the Nerd Fonts name (`CaskaydiaCove Nerd Font Mono AI`, `FiraCode Nerd Font AI`, `MesloLGS Nerd Font Propo AI`…), so they can live side by side with the upstream Nerd Font.
 
@@ -308,7 +316,7 @@ brand_ref = "https://raw.githubusercontent.com/jupyter/design/<commit>/logos/...
 |----------|------|--------------|
 | [`build.yml`](.github/workflows/build.yml) | Every push and pull request | Validates `icons.toml` and that the README is up to date, builds every patched family and AI Symbols, runs `verify.py`, `verify_symbols.py`, `verify_brand.py` and OpenType Sanitizer, and attaches the fonts to the run (`NerdFonts-AI` and `AISymbols`) |
 | [`upstream.yml`](.github/workflows/upstream.yml) | Mondays, or by hand | If Nerd Fonts or devicons has a new version, updates `icons.toml`, builds, and opens a pull request. If the build fails, the pull request is a draft |
-| [`installer.yml`](.github/workflows/installer.yml) | Changes to the install scripts, and every published release | Runs `install.sh` on Linux and macOS (with macOS's bash 3.2) and `install.ps1` on Windows PowerShell 5.1 and PowerShell 7 against the latest release: installs, checks the files, updates and uninstalls |
+| [`installer.yml`](.github/workflows/installer.yml) | Changes to the install scripts, and every published release | Runs `install.sh` on Linux and macOS (with macOS's bash 3.2) and `install.ps1` on Windows PowerShell 5.1 and PowerShell 7 against the latest release: installs, checks the files, updates, replaces hand-installed copies (and, on Windows, one that is locked), and uninstalls |
 | [`release.yml`](.github/workflows/release.yml) | Pushing a `v*` tag | Builds and creates a draft release with one zip per patched family plus AI Symbols |
 
 ## Building the fonts yourself
@@ -372,4 +380,4 @@ AI Symbols needs the whole devicons package (`dist/devicons.ttf` and `dist/sprit
   - This is a summary, not legal advice: the license file in each zip is what applies.
 - **Icons**: from [devicons](https://github.com/vorillaz/devicons) (MIT). The logos are trademarks of their respective owners and are included only to identify those tools.
 - **AI Symbols**: built only from devicons glyphs and SVGs (MIT).
-- **Scripts** (`icons.py`, `patch_all.py`, `verify.py`, `build_symbols.py`, `verify_symbols.py`, `verify_brand.py`, `preview.py`): GNU GPL v3 — see [`LICENSE`](LICENSE).
+- **Scripts** (`icons.py`, `patch_all.py`, `verify.py`, `build_symbols.py`, `verify_symbols.py`, `verify_brand.py`, `preview.py`, `install.sh`, `install.ps1`): GNU GPL v3 — see [`LICENSE`](LICENSE).

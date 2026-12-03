@@ -10,6 +10,11 @@
 
     With no parameters, an interactive menu opens.
 
+    Files carry the release in their name (HackNerdFontMono-Bold-AI-v3.4.ttf), because
+    Windows keeps registered fonts open until you sign out. Copies of the same family and
+    variant installed by hand are replaced; locked old files are unregistered and deleted
+    the next time the script runs.
+
 .EXAMPLE
     irm https://raw.githubusercontent.com/hjmeneses/IAPatchedNerdFonts/main/install.ps1 | iex
 
@@ -117,7 +122,7 @@ function Send-FontChange {
 
 # --- Release --------------------------------------------------------------------------
 
-$state = @{ Release = $null }
+$state = @{ Release = $null; Pending = $false }
 
 function Get-Release {
     if ($state.Release) { return $state.Release }
@@ -159,6 +164,45 @@ function Get-InstalledNames {
     }
 }
 
+function Set-Manifest([string] $Name, [string] $Tag, [string] $Variant, [string[]] $Files) {
+    New-Item -ItemType Directory -Path $ManifestDir -Force | Out-Null
+    [pscustomobject]@{ tag = $Tag; variant = $Variant; files = @($Files) } |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ManifestDir "$Name.json") -Encoding UTF8
+}
+
+# Archivos de todas las fuentes instaladas con este script, menos $Except.
+function Get-OwnedFiles([string] $Except) {
+    foreach ($n in @(Get-InstalledNames)) {
+        if ($n -ne $Except) { (Get-Manifest $n).files }
+    }
+}
+
+# --- Archivos bloqueados --------------------------------------------------------------
+# Windows mantiene abierta toda fuente registrada hasta cerrar sesion, asi que a veces no se
+# puede borrar. Se da de baja del registro, se anota en pending.txt y se borra en la
+# siguiente corrida.
+
+$PendingFile = Join-Path $ManifestDir 'pending.txt'
+
+function Add-Pending([string] $File) {
+    New-Item -ItemType Directory -Path $ManifestDir -Force | Out-Null
+    Add-Content -LiteralPath $PendingFile -Value $File -Encoding UTF8
+    $state.Pending = $true
+}
+
+function Clear-Pending {
+    if (-not (Test-Path -LiteralPath $PendingFile)) { return }
+    $owned = @(Get-OwnedFiles)
+    $left = @(Get-Content -LiteralPath $PendingFile | Where-Object { $_ } | Select-Object -Unique | Where-Object {
+            $path = Join-Path $FontDir $_
+            # Una reinstalacion de la misma version pudo volver a usar el archivo.
+            if ($owned -contains $_ -or -not (Test-Path -LiteralPath $path)) { return $false }
+            try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop; $false } catch { $true }
+        })
+    if ($left) { Set-Content -LiteralPath $PendingFile -Value $left -Encoding UTF8 }
+    else { Remove-Item -LiteralPath $PendingFile -Force }
+}
+
 # --- Instalar / desinstalar -----------------------------------------------------------
 
 function Test-WantedFile([string] $File, [string] $Variant) {
@@ -168,14 +212,24 @@ function Test-WantedFile([string] $File, [string] $Variant) {
     $Variant -eq 'All' -or $Variant -eq $kind
 }
 
+# Valores del registro que apuntan al archivo, se llamen como se llamen: al instalar a mano,
+# Windows los nombra por la familia ("CaskaydiaCove NF AI Bold (TrueType)").
+function Get-FontRegValue([string] $Path) {
+    $props = Get-ItemProperty -Path $RegPath -ErrorAction SilentlyContinue
+    if (-not $props) { return }
+    $file = Split-Path $Path -Leaf
+    $props.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' -and ($_.Value -eq $Path -or $_.Value -eq $file) } |
+        ForEach-Object { $_.Name }
+}
+
 function Remove-FontFile([string] $File) {
     $path = Join-Path $FontDir $File
-    $valueName = "$([IO.Path]::GetFileNameWithoutExtension($File)) (TrueType)"
-    [void][NerdFontsAI.Gdi]::RemoveFontResourceW($path)
-    Remove-ItemProperty -Path $RegPath -Name $valueName -ErrorAction SilentlyContinue
+    foreach ($v in @(Get-FontRegValue $path)) { Remove-ItemProperty -Path $RegPath -Name $v -ErrorAction SilentlyContinue }
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    # Puede estar cargada mas de una vez (al iniciar sesion y con AddFontResource).
+    for ($i = 0; $i -lt 8 -and [NerdFontsAI.Gdi]::RemoveFontResourceW($path); $i++) { }
     try { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
-    catch [Management.Automation.ItemNotFoundException] { Write-Verbose "$File was already gone" }
-    catch { Write-Warning "$File is in use; close the apps that use it (or sign out) and run this again to delete it." }
+    catch { Add-Pending $File }
 }
 
 function Remove-InstalledFont([string] $Name) {
@@ -184,6 +238,20 @@ function Remove-InstalledFont([string] $Name) {
     foreach ($f in $m.files) { Remove-FontFile $f }
     Remove-Item -LiteralPath (Join-Path $ManifestDir "$Name.json") -Force
     $true
+}
+
+# Copias de los mismos estilos que no son de este script: instaladas a mano o con otro
+# nombre. Mismo prefijo (familia y variante, p. ej. CaskaydiaCoveNerdFontMono-) y la marca
+# -AI; AI Symbols no la lleva. Asi no se toca la Nerd Font original (CaskaydiaCoveNerdFont-Bold.ttf).
+function Get-StrayCopy([string[]] $Files, [string] $Name) {
+    if (-not (Test-Path -LiteralPath $FontDir)) { return }
+    $owned = @(Get-OwnedFiles -Except $Name)
+    $stems = @($Files | ForEach-Object { ($_ -split '-')[0] } | Select-Object -Unique)
+    Get-ChildItem -LiteralPath $FontDir -File | Where-Object {
+        $file = $_.Name
+        $_.Extension -in '.ttf', '.otf' -and $owned -notcontains $file -and
+        @($stems | Where-Object { $file -like "$_-*" -and ($_ -like "$Symbols*" -or $file -like '*-AI*') }).Count
+    } | ForEach-Object { $_.Name }
 }
 
 function Install-Font([string] $Name, [string] $Variant) {
@@ -213,23 +281,46 @@ function Install-Font([string] $Name, [string] $Variant) {
         } finally { $archive.Dispose() }
         if (-not $files) { throw "$($asset.Name) has no fonts for variant '$Variant'." }
 
-        [void](Remove-InstalledFont $asset.Name)
-        New-Item -ItemType Directory -Path $FontDir, $ManifestDir -Force | Out-Null
-        if (-not (Test-Path $RegPath)) { New-Item -Path $RegPath -Force | Out-Null }
+        # La version va en el nombre del archivo: la copia anterior suele estar bloqueada
+        # hasta cerrar sesion, y asi la nueva nunca necesita sobrescribirla.
+        $plan = @($files | ForEach-Object {
+                [pscustomobject]@{ Src = Join-Path $tmp $_; File = "$([IO.Path]::GetFileNameWithoutExtension($_))-$tag.ttf" } })
+        $new = @($plan | ForEach-Object { $_.File })
 
-        foreach ($f in $files) {
-            $dest = Join-Path $FontDir $f
-            try { Copy-Item -LiteralPath (Join-Path $tmp $f) -Destination $dest -Force }
-            catch { throw "Could not copy $f (an app may be using it; close it and try again): $($_.Exception.Message)" }
+        $m = Get-Manifest $asset.Name
+        $previous = @(if ($m) { $m.files })
+        $strays = @(Get-StrayCopy $files $asset.Name | Where-Object { $previous -notcontains $_ })
+        if ($strays) {
+            Write-Info "Replacing copies of $($asset.Name) installed without this script:"
+            $strays | ForEach-Object { Write-Info "  $_" }
+        }
+
+        # El manifiesto va antes de copiar: si algo falla a la mitad, -Uninstall y -Update
+        # encuentran lo copiado, y el tag 'incomplete' hace que -Update lo reinstale.
+        Set-Manifest $asset.Name 'incomplete' $Variant (@($previous) + $strays + $new | Select-Object -Unique)
+
+        foreach ($f in (@($previous) + $strays | Select-Object -Unique)) {
+            if ($new -notcontains $f) { Remove-FontFile $f }
+        }
+
+        New-Item -ItemType Directory -Path $FontDir -Force | Out-Null
+        if (-not (Test-Path $RegPath)) { New-Item -Path $RegPath -Force | Out-Null }
+        foreach ($p in $plan) {
+            $dest = Join-Path $FontDir $p.File
+            $same = (Test-Path -LiteralPath $dest) -and (Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $p.Src).Hash
+            if (-not $same) {
+                try { Copy-Item -LiteralPath $p.Src -Destination $dest -Force }
+                catch { throw "Could not copy $($p.File) (an app may be using it; close it and try again): $($_.Exception.Message)" }
+            }
+            foreach ($v in @(Get-FontRegValue $dest)) { Remove-ItemProperty -Path $RegPath -Name $v -ErrorAction SilentlyContinue }
             # Por usuario, el registro guarda la ruta completa; para todos, solo el nombre.
-            $value = if ($AllUsers) { $f } else { $dest }
-            New-ItemProperty -Path $RegPath -Name "$([IO.Path]::GetFileNameWithoutExtension($f)) (TrueType)" -Value $value -PropertyType String -Force | Out-Null
+            $value = if ($AllUsers) { $p.File } else { $dest }
+            New-ItemProperty -Path $RegPath -Name "$([IO.Path]::GetFileNameWithoutExtension($p.File)) (TrueType)" -Value $value -PropertyType String -Force | Out-Null
             [void][NerdFontsAI.Gdi]::AddFontResourceW($dest)
         }
 
-        [pscustomobject]@{ tag = $tag; variant = $Variant; files = $files } |
-            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ManifestDir "$($asset.Name).json") -Encoding UTF8
-        Write-Info "Installed $($asset.Name) $tag ($($files.Count) fonts) in $FontDir"
+        Set-Manifest $asset.Name $tag $Variant $new
+        Write-Info "Installed $($asset.Name) $tag ($($new.Count) fonts) in $FontDir"
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -376,6 +467,7 @@ $actions = @(
 if (@($actions).Count -gt 1) { throw 'Use only one of -Install, -Uninstall, -Update, -List, -ListInstalled.' }
 
 $action = if (@($actions).Count) { @($actions)[0] } else { 'Menu' }
+Clear-Pending
 switch ($action) {
     'Install' { Invoke-Install (Split-Names $Install) $Variant }
     'Uninstall' { Invoke-Uninstall (Split-Names $Uninstall) }
@@ -383,5 +475,9 @@ switch ($action) {
     'List' { Show-List }
     'ListInstalled' { Show-Installed }
     default { Show-Menu }
+}
+if ($state.Pending) {
+    Write-Warning ("Some old font files are still in use. They are no longer registered and will be deleted " +
+        "the next time you run this script after signing out (or closing the apps that use them).")
 }
 }

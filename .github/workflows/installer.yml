@@ -1,6 +1,7 @@
 # Prueba install.sh (Linux y macOS, con el bash 3.2 de macOS) e install.ps1 (Windows
 # PowerShell 5.1 y PowerShell 7) contra la última release publicada: instala Hack en Mono y
-# AI Symbols, comprueba los archivos, actualiza, desinstala y comprueba que no quedó nada.
+# AI Symbols, comprueba los archivos, actualiza, reemplaza copias instaladas a mano (y en
+# Windows, una bloqueada), desinstala y comprueba que no quedó nada.
 # También corre al publicar una release, para probar sus assets recién subidos.
 name: Installer
 
@@ -71,6 +72,21 @@ jobs:
           sh_ -U
           ! grep -q 'tag=v0.0' "$FONTS/.nerd-fonts-ai/AISymbols"
 
+          # Copias instaladas a mano (en una subcarpeta y con otro nombre) se reemplazan;
+          # la Nerd Font original (sin -AI) y otra variante no se tocan.
+          mkdir -p "$FONTS/manual"
+          cp "$FONTS/HackNerdFontMono-Regular-AI.ttf" "$FONTS/manual/HackNerdFontMono-Bold-AI-v3.ttf"
+          cp "$FONTS/HackNerdFontMono-Regular-AI.ttf" "$FONTS/HackNerdFontMono-Italic-AI-old.ttf"
+          cp "$FONTS/HackNerdFontMono-Regular-AI.ttf" "$FONTS/HackNerdFontMono-Regular.ttf"
+          cp "$FONTS/HackNerdFontMono-Regular-AI.ttf" "$FONTS/HackNerdFont-Regular-AI.ttf"
+          sh_ -i hack -v mono | grep 'Replacing copies of Hack' >/dev/null
+          test ! -e "$FONTS/manual/HackNerdFontMono-Bold-AI-v3.ttf"
+          test ! -e "$FONTS/HackNerdFontMono-Italic-AI-old.ttf"
+          test -f "$FONTS/HackNerdFontMono-Regular.ttf"
+          test -f "$FONTS/HackNerdFont-Regular-AI.ttf"
+          test -f "$FONTS/HackNerdFontMono-Regular-AI.ttf"
+          rm -r "$FONTS/manual" "$FONTS/HackNerdFontMono-Regular.ttf" "$FONTS/HackNerdFont-Regular-AI.ttf"
+
           # Por la ruta de la instrucción del README (script por stdin)
           bash -s -- -u Hack,AISymbols < install.sh
           test -z "$(ls "$FONTS" | grep -- '-AI.ttf\|AISymbols' || true)"
@@ -106,12 +122,14 @@ jobs:
           .\install.ps1 -ListInstalled
           Get-ChildItem $fonts | Format-Table Name, Length
 
-          foreach ($f in 'HackNerdFontMono-Regular-AI.ttf', 'AISymbols-Regular.ttf', 'AISymbolsMono-Regular.ttf') {
+          # En Windows el archivo lleva la version: HackNerdFontMono-Regular-AI-v3.4.ttf
+          $tag = (Get-Content (Join-Path $manifests 'Hack.json') -Raw | ConvertFrom-Json).tag
+          foreach ($f in "HackNerdFontMono-Regular-AI-$tag.ttf", "AISymbols-Regular-$tag.ttf", "AISymbolsMono-Regular-$tag.ttf") {
             if (-not (Test-Path (Join-Path $fonts $f))) { throw "Missing $f" }
           }
-          if (Test-Path (Join-Path $fonts 'HackNerdFont-Regular-AI.ttf')) { throw 'Variant filter failed' }
-          $value = (Get-ItemProperty $reg).'HackNerdFontMono-Regular-AI (TrueType)'
-          if ($value -ne (Join-Path $fonts 'HackNerdFontMono-Regular-AI.ttf')) { throw "Bad registry value: $value" }
+          if (Get-ChildItem $fonts -Filter 'HackNerdFont-*') { throw 'Variant filter failed' }
+          $value = (Get-ItemProperty $reg)."HackNerdFontMono-Regular-AI-$tag (TrueType)"
+          if ($value -ne (Join-Path $fonts "HackNerdFontMono-Regular-AI-$tag.ttf")) { throw "Bad registry value: $value" }
           Add-Type -AssemblyName System.Drawing
           $families = (New-Object System.Drawing.Text.InstalledFontCollection).Families.Name
           if ($families -notcontains 'AI Symbols') { Write-Warning "GDI+ does not list AI Symbols yet: $($families -match 'AI' -join ', ')" }
@@ -122,11 +140,34 @@ jobs:
           .\install.ps1 -Update
           if ((Get-Content $p -Raw | ConvertFrom-Json).tag -eq 'v0.0') { throw 'Update did not run' }
 
+          # Copias instaladas a mano (registradas con otro nombre, como lo hace Windows) se
+          # reemplazan; si estan bloqueadas, se borran en la siguiente corrida. La Nerd Font
+          # original (sin -AI) no se toca.
+          $src = Join-Path $fonts "HackNerdFontMono-Regular-AI-$tag.ttf"
+          Copy-Item $src (Join-Path $fonts 'HackNerdFontMono-Bold-AI-manual.ttf')
+          Copy-Item $src (Join-Path $fonts 'HackNerdFontMono-Italic-AI-locked.ttf')
+          Copy-Item $src (Join-Path $fonts 'HackNerdFontMono-Regular.ttf')
+          New-ItemProperty $reg -Name 'Hack NFM AI Bold (TrueType)' -Value (Join-Path $fonts 'HackNerdFontMono-Bold-AI-manual.ttf') -Force | Out-Null
+          $lock = [IO.File]::Open((Join-Path $fonts 'HackNerdFontMono-Italic-AI-locked.ttf'), 'Open', 'Read', 'None')
+          $out = .\install.ps1 -Install hack -Variant Mono *>&1 | Out-String
+          $lock.Dispose()
+          $out
+          if ($out -notmatch 'Replacing copies of Hack') { throw 'Stray copies not reported' }
+          if (Test-Path (Join-Path $fonts 'HackNerdFontMono-Bold-AI-manual.ttf')) { throw 'Stray copy left behind' }
+          if ((Get-ItemProperty $reg).'Hack NFM AI Bold (TrueType)') { throw 'Stray registry value left behind' }
+          if (-not (Test-Path (Join-Path $fonts 'HackNerdFontMono-Regular.ttf'))) { throw 'Upstream Nerd Font was removed' }
+          if (-not (Test-Path $src)) { throw 'Reinstalling the same version removed the font' }
+          if ((Get-Content (Join-Path $manifests 'pending.txt')) -notcontains 'HackNerdFontMono-Italic-AI-locked.ttf') { throw 'Locked file not queued' }
+          .\install.ps1 -ListInstalled
+          if (Test-Path (Join-Path $fonts 'HackNerdFontMono-Italic-AI-locked.ttf')) { throw 'Queued file not deleted' }
+          if (Test-Path (Join-Path $manifests 'pending.txt')) { throw 'pending.txt left behind' }
+          Remove-Item (Join-Path $fonts 'HackNerdFontMono-Regular.ttf')
+
           # Como en el README: el script como scriptblock, con parametros
           & ([scriptblock]::Create((Get-Content install.ps1 -Raw))) -Uninstall 'Hack,AISymbols'
-          if (Get-ChildItem $fonts -Filter '*AI*.ttf' -ErrorAction SilentlyContinue | Where-Object Name -match '-AI\.ttf$|^AISymbols') { throw 'Fonts left behind' }
-          if (Get-ChildItem $manifests -Filter *.json -ErrorAction SilentlyContinue) { throw 'Manifests left behind' }
-          if ((Get-ItemProperty $reg -ErrorAction SilentlyContinue).PSObject.Properties.Name -match 'AI \(TrueType\)$|^AISymbols') { throw 'Registry left behind' }
+          if (Get-ChildItem $fonts -Filter '*AI*.ttf' -ErrorAction SilentlyContinue | Where-Object Name -match '-AI(-.+)?\.ttf$|^AISymbols') { throw 'Fonts left behind' }
+          if (Get-ChildItem $manifests -ErrorAction SilentlyContinue) { throw 'Manifests left behind' }
+          if ((Get-ItemProperty $reg -ErrorAction SilentlyContinue).PSObject.Properties.Name -match '-AI(-.+)? \(TrueType\)$|^AISymbols') { throw 'Registry left behind' }
 
           # Errores esperados
           $failed = $false
