@@ -2,7 +2,7 @@
 
 <!-- generated:upstream -->
 
-[Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) **v3.5.1** (CaskaydiaCove, JetBrainsMono, FiraCode, MesloLG, Hack) extended with AI tool icons that Nerd Fonts does not ship yet, taken from [devicons](https://github.com/vorillaz/devicons) **v2.4.0**.
+[Nerd Fonts](https://github.com/ryanoasis/nerd-fonts) **v3.5.1** (CaskaydiaCove, JetBrainsMono, FiraCode, MesloLG, Hack) extended with AI tool icons that Nerd Fonts does not ship yet, taken from [devicons](https://github.com/vorillaz/devicons) **v2.5.0**.
 
 <!-- /generated:upstream -->
 
@@ -331,7 +331,7 @@ JetBrainsMono Nerd Font v3.5.1  https://github.com/ryanoasis/nerd-fonts/releases
 FiraCode Nerd Font v3.5.1       https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/FiraCode.tar.xz
 MesloLG Nerd Font v3.5.1        https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/Meslo.tar.xz
 Hack Nerd Font v3.5.1           https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/Hack.tar.xz
-devicons v2.4.0                 https://registry.npmjs.org/devicons/-/devicons-2.4.0.tgz
+devicons v2.5.0                 https://registry.npmjs.org/devicons/-/devicons-2.5.0.tgz
 ```
 
 <!-- /generated:sources -->

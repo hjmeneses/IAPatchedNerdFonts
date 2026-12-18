@@ -6,7 +6,7 @@
 
 [upstream]
 nerd_fonts = "3.5.1"   # release de ryanoasis/nerd-fonts (un .tar.xz por [[font]])
-devicons = "2.4.0"     # paquete npm devicons
+devicons = "2.5.0"     # paquete npm devicons
 
 # [[font]]: familias de Nerd Fonts que se parchean. Cada una sale en su propio zip con
 # el archivo de licencia que trae el .tar.xz. AI Symbols toma sus métricas de
